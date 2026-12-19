@@ -19,6 +19,7 @@ FRAMES = [
 
 def run_gate2():
     errors, records = [], []
+    stats = {}
     args = [
         "--force-color-profile=srgb",
         "--no-sandbox",
@@ -34,16 +35,17 @@ def run_gate2():
         page.on("pageerror", lambda e: errors.append(f"PAGEERROR: {e}"))
         page.on("console", lambda m: errors.append(f"CONSOLE_ERROR: {m.text}") if m.type == "error" else None)
 
-        page.goto("http://127.0.0.1:8080/index.html", wait_until="networkidle", timeout=30000)
+        page.goto("http://127.0.0.1:8080/index.html?verify=1", wait_until="networkidle", timeout=30000)
         page.wait_for_function("() => window.__ENGINE_READY__ === true", timeout=20000)
         canvas = page.locator("canvas#film")
 
         for label, f_idx in FRAMES:
             t0 = time.perf_counter()
-            status = page.evaluate("async ([sid, f]) => await window.seekAndRender(sid, f)", ["smoke_test", f_idx])
+            status = page.evaluate("async ([sid, f]) => await window.seekAndRender(sid, f)", ["engine_v1", f_idx])
             ms = round((time.perf_counter() - t0) * 1000, 1)
             if status.get("glError", 0) != 0:
                 errors.append(f"WebGL error {hex(status['glError'])} at frame {f_idx}")
+            stats = {"verts": status.get("verts", 0), "tris": status.get("tris", 0)}
             png = OUT_DIR / f"f_{f_idx:03d}.png"
             canvas.screenshot(path=str(png))
             records.append({"label": label, "frame": f_idx, "ms": ms, "path": str(png)})
@@ -62,7 +64,7 @@ def run_gate2():
 
     sheet_path = OUT_DIR / "contact_sheet.png"
     sheet.save(sheet_path)
-    return {"pass": len(errors) == 0, "errors": errors, "frames": records, "contact_sheet": str(sheet_path)}
+    return {"pass": len(errors) == 0, "errors": errors, "frames": records, "stats": stats, "contact_sheet": str(sheet_path)}
 
 def run_gate3(records):
     failures, metrics, imgs = [], {}, []
@@ -94,10 +96,12 @@ g3 = run_gate3(g2["frames"]) if g2["pass"] else {"pass": False, "errors": ["Skip
 report = {"gate2": g2, "gate3": g3, "all_pass": bool(g2["pass"] and g3["pass"])}
 (OUT_DIR / "report.json").write_text(json.dumps(report, indent=2))
 
+st = g2.get("stats", {})
 summary = (
-    f"Gate 2 (WebGL2 Capture): {'PASS' if g2['pass'] else 'FAIL'}\n"
-    f"Gate 3 (NumPy Sanity): {'PASS' if g3['pass'] else 'FAIL'}\n"
-    f"Motion Delta: {g3.get('metrics', {}).get('avg_motion_delta', 'N/A')}"
+    f"Engine v1 (C++/Wasm + 3-Pass WebGL2)\n"
+    f"Mesh: {st.get('verts', 0)} verts / {st.get('tris', 0)} tris\n"
+    f"Gate 2 (Capture): {'PASS' if g2['pass'] else 'FAIL'}\n"
+    f"Gate 3 (NumPy): {'PASS' if g3['pass'] else 'FAIL'} | Delta: {g3.get('metrics', {}).get('avg_motion_delta', 'N/A')}"
 )
 if not report["all_pass"]:
     summary += "\nErrors: " + "; ".join((g2["errors"] + g3["errors"])[:3])

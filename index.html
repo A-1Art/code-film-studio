@@ -2,56 +2,35 @@
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Code Film Studio - Pipeline Smoke Test</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Code Film Studio — Engine v1 (C++/Wasm + WebGL2)</title>
   <style>
-    html, body { margin: 0; background: #111; overflow: hidden; }
-    canvas { display: block; width: 960px; height: 540px; }
+    html, body { margin: 0; height: 100%; background: #0c0e13; display: grid; place-items: center; overflow: hidden; }
+    canvas { display: block; max-width: 100vw; max-height: 100vh; width: 960px; height: 540px; }
   </style>
 </head>
 <body>
 <canvas id="film" width="960" height="540"></canvas>
 <script type="module">
+import { createEngine } from "./engine/renderer.js";
+
 const canvas = document.getElementById("film");
-const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true, antialias: true });
-if (!gl) throw new Error("WebGL2 unavailable");
+const engine = await createEngine(canvas);
+const isVerify = new URLSearchParams(location.search).get("verify") === "1";
 
-function compile(type, src) {
-  const s = gl.createShader(type);
-  gl.shaderSource(s, src);
-  gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-  return s;
-}
-
-const [vSrc, fSrc] = await Promise.all([
-  fetch("./engine/glsl/test.vert").then(r => r.text()),
-  fetch("./engine/glsl/test.frag").then(r => r.text()),
-]);
-
-const prog = gl.createProgram();
-gl.attachShader(prog, compile(gl.VERTEX_SHADER, vSrc));
-gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fSrc));
-gl.linkProgram(prog);
-if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-
-const vao = gl.createVertexArray();
-const uRes = gl.getUniformLocation(prog, "u_resolution");
-const uTime = gl.getUniformLocation(prog, "u_time");
-
-function drawAt(sec) {
-  gl.viewport(0, 0, canvas.width, canvas.height);
-  gl.useProgram(prog);
-  gl.bindVertexArray(vao);
-  gl.uniform2f(uRes, canvas.width, canvas.height);
-  gl.uniform1f(uTime, sec);
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
-  gl.finish();
-  return { glError: gl.getError(), time: sec };
-}
-
-window.seekAndRender = async (shotId, frameIdx) => drawAt(frameIdx / 24.0);
-drawAt(0.0);
+window.seekAndRender = async (shotId, frameIdx) => engine.renderAt(frameIdx / 24.0);
+engine.renderAt(0.0);
 window.__ENGINE_READY__ = true;
+
+if (!isVerify) {
+  const t0 = performance.now();
+  const tick = (now) => {
+    const sec = ((now - t0) / 1000.0) % 3.0;
+    engine.renderAt(sec);
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
 </script>
 </body>
 </html>
