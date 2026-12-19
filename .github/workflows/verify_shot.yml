@@ -1,0 +1,62 @@
+name: Verify Shot (Gate 2 & 3)
+
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'engine/**'
+      - 'films/**'
+      - 'tools/**'
+      - '.github/workflows/verify_shot.yml'
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Playwright & NumPy
+        run: |
+          pip install playwright pillow numpy
+          playwright install chromium --with-deps
+
+      - name: Run Gate 2 (WebGL2 Capture) & Gate 3 (NumPy Sanity)
+        id: gates
+        continue-on-error: true
+        run: |
+          python3 -m http.server 8080 --bind 127.0.0.1 &
+          SERVER_PID=$!
+          sleep 2
+          python3 tools/run_gates_2_3.py
+          CODE=$?
+          kill $SERVER_PID || true
+          exit $CODE
+
+      - name: Upload Verification Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-smoke-test
+          path: artifacts/verify/smoke_test/
+
+      - name: Send Contact Sheet to Telegram
+        if: always() && env.TG_TOKEN != '' && env.TG_CHAT != ''
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_ALLOWED_USER_ID }}
+        run: |
+          CAPTION=$(cat artifacts/verify/smoke_test/summary.txt 2>/dev/null || echo "Render finished without summary")
+          if [ -f artifacts/verify/smoke_test/contact_sheet.png ]; then
+            curl -fsS -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendPhoto"               -F "chat_id=${TG_CHAT}"               -F "photo=@artifacts/verify/smoke_test/contact_sheet.png"               -F "caption=${CAPTION}"
+          else
+            curl -fsS -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage"               -d "chat_id=${TG_CHAT}"               --data-urlencode "text=Gate 2/3 failed before contact sheet: ${CAPTION}"
+          fi
+
+      - name: Enforce Gate Status
+        if: steps.gates.outcome != 'success'
+        run: exit 1
